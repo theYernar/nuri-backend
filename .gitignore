@@ -1,0 +1,6 @@
+.env
+bin/
+data/
+firebase-credentials.json
+.DS_Store
+*.log
