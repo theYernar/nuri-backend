@@ -129,6 +129,7 @@ func main() {
 		Media:      handler.NewMediaHandler(log, storage, signer),
 		WS:         handler.NewWSHandler(hub),
 		Health:     handler.NewHealthHandler(store),
+		Legal:      handler.NewLegalHandler(cfg.SupportEmail, cfg.InactiveUserDays),
 	})
 
 	srv := &http.Server{

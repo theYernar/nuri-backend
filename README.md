@@ -62,3 +62,4 @@ make docker-up
 | `GET` | `/v1/ws` | WebSocket (токен в `Authorization: Bearer` или `?token=`) |
 | `GET` | `/v1/media/*` | Отдача файлов по HMAC-подписанной ссылке |
 | `GET` | `/v1/healthz` | Проверка живости сервера и БД |
+| `GET` | `/privacy` / `/privacy-policy` | Политика конфиденциальности (`?lang=ru\|en\|kk`) |

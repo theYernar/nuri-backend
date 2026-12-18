@@ -25,6 +25,7 @@ type Config struct {
 	TrustProxy          bool          `env:"TRUST_PROXY" envDefault:"true"`
 	LogLevel            string        `env:"LOG_LEVEL" envDefault:"info"`
 	InactiveUserDays    int           `env:"INACTIVE_USER_DAYS" envDefault:"90"`
+	SupportEmail        string        `env:"SUPPORT_EMAIL" envDefault:"support@maven.org.kz"`
 	PairRequestTTL      time.Duration `env:"PAIR_REQUEST_TTL" envDefault:"24h"`
 	PushWorkers         int           `env:"PUSH_WORKERS" envDefault:"4"`
 	PushQueueSize       int           `env:"PUSH_QUEUE_SIZE" envDefault:"1024"`

@@ -1484,3 +1484,61 @@ func TestPairRequestRateLimit(t *testing.T) {
 	}
 }
 
+func TestPrivacyPolicyEndpoints(t *testing.T) {
+	env := newTestEnv(t)
+
+	cases := []struct {
+		name           string
+		path           string
+		acceptLanguage string
+		wantContains   []string
+	}{
+		{
+			name:         "default ru on /privacy",
+			path:         "/privacy",
+			wantContains: []string{`lang="ru"`, "Политика конфиденциальности", "AES-256-GCM", "support@maven.org.kz"},
+		},
+		{
+			name:         "english via query param on /privacy-policy",
+			path:         "/privacy-policy?lang=en",
+			wantContains: []string{`lang="en"`, "Privacy Policy", "Delete Account", "EXIF"},
+		},
+		{
+			name:         "kazakh via query param on /v1/privacy",
+			path:         "/v1/privacy?lang=kk",
+			wantContains: []string{`lang="kk"`, "Құпиялылық саясаты", "AES-256-GCM"},
+		},
+		{
+			name:           "english via Accept-Language header",
+			path:           "/privacy",
+			acceptLanguage: "en-US,en;q=0.9",
+			wantContains:   []string{`lang="en"`, "Privacy Policy"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			if tc.acceptLanguage != "" {
+				req.Header.Set("Accept-Language", tc.acceptLanguage)
+			}
+			rec := httptest.NewRecorder()
+			env.router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d", rec.Code)
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+				t.Fatalf("expected text/html content type, got %q", ct)
+			}
+			body := rec.Body.String()
+			for _, sub := range tc.wantContains {
+				if !strings.Contains(body, sub) {
+					t.Errorf("response body missing %q", sub)
+				}
+			}
+		})
+	}
+}
+

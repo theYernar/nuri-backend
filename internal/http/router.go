@@ -24,6 +24,7 @@ type RouterDeps struct {
 	Media      *handler.MediaHandler
 	WS         *handler.WSHandler
 	Health     *handler.HealthHandler
+	Legal      *handler.LegalHandler
 }
 
 func NewRouter(ctx context.Context, d RouterDeps) http.Handler {
@@ -47,15 +48,31 @@ func NewRouter(ctx context.Context, d RouterDeps) http.Handler {
 	mediaIPLimit := middleware.NewRateLimiter(ctx, middleware.PerMinute(240), 120, 15*time.Minute)
 	healthIPLimit := middleware.NewRateLimiter(ctx, middleware.PerMinute(120), 60, 15*time.Minute)
 
+	legalHandler := d.Legal
+	if legalHandler == nil {
+		legalHandler = handler.NewLegalHandler("", 90)
+	}
+
 	r.With(middleware.RateLimit(
 		middleware.LimitRule{Limiter: healthIPLimit, KeyFunc: ipKey},
 	)).Get("/healthz", d.Health.Check)
+
+	r.With(middleware.RateLimit(
+		middleware.LimitRule{Limiter: healthIPLimit, KeyFunc: ipKey},
+	)).Get("/privacy", legalHandler.PrivacyPolicy)
+
+	r.With(middleware.RateLimit(
+		middleware.LimitRule{Limiter: healthIPLimit, KeyFunc: ipKey},
+	)).Get("/privacy-policy", legalHandler.PrivacyPolicy)
 
 	r.Route("/v1", func(r chi.Router) {
 		// Public endpoints
 		r.With(middleware.RateLimit(
 			middleware.LimitRule{Limiter: healthIPLimit, KeyFunc: ipKey},
 		)).Get("/healthz", d.Health.Check)
+		r.With(middleware.RateLimit(
+			middleware.LimitRule{Limiter: healthIPLimit, KeyFunc: ipKey},
+		)).Get("/privacy", legalHandler.PrivacyPolicy)
 		r.With(middleware.RateLimit(
 			middleware.LimitRule{Limiter: mediaIPLimit, KeyFunc: ipKey},
 		)).Get("/media/*", d.Media.Serve)
