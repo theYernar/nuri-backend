@@ -144,6 +144,13 @@ type Reaction struct {
 	CreatedAt time.Time
 }
 
+type ReactionNotification struct {
+	MomentID   uuid.UUID
+	ReactorID  uuid.UUID
+	Emoji      string
+	NotifiedAt time.Time
+}
+
 type User struct {
 	ID         uuid.UUID
 	Name       string

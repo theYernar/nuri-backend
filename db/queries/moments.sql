@@ -40,3 +40,8 @@ WHERE m.pair_id = $1;
 -- name: DeleteReaction :execrows
 DELETE FROM reactions
 WHERE moment_id = $1 AND reactor_id = $2;
+
+-- name: MarkReactionNotified :execrows
+INSERT INTO reaction_notifications (moment_id, reactor_id, emoji)
+VALUES ($1, $2, $3)
+ON CONFLICT (moment_id, reactor_id, emoji) DO NOTHING;

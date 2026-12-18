@@ -51,6 +51,7 @@ type Querier interface {
 	LockPairByID(ctx context.Context, id uuid.UUID) (Pair, error)
 	LockUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	LockUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error)
+	MarkReactionNotified(ctx context.Context, arg MarkReactionNotifiedParams) (int64, error)
 	SetUserPaired(ctx context.Context, arg SetUserPairedParams) error
 	SetUserUnpaired(ctx context.Context, arg SetUserUnpairedParams) error
 	TouchUserLastSeen(ctx context.Context, id uuid.UUID) error

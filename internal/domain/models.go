@@ -50,40 +50,74 @@ const (
 	DirectionOutgoing RequestDirection = "outgoing"
 )
 
-var allowedReactionEmojis = map[string]struct{}{
-	"❤️": {},
-	"😍": {},
-	"😂": {},
-	"😮": {},
-	"😢": {},
-	"🔥": {},
-	"👍": {},
-	"🥰": {},
+const maxReactionEmojiBytes = 32
+
+func isEmojiBaseRune(r rune) bool {
+	return (r >= 0x2600 && r <= 0x27BF) ||
+		(r >= 0x2B00 && r <= 0x2BFF) ||
+		(r >= 0x1F300 && r <= 0x1FAFF && (r < 0x1F3FB || r > 0x1F3FF))
+}
+
+func isEmojiSkinToneRune(r rune) bool {
+	return r >= 0x1F3FB && r <= 0x1F3FF
+}
+
+// isValidSingleEmoji validates a single emoji grapheme (including optional
+// VS16, skin tone modifier, or ZWJ sequence such as ❤️‍🔥) while rejecting plain
+// text, whitespace, control characters, empty strings, and multi-emoji payloads.
+func isValidSingleEmoji(emoji string) bool {
+	if emoji == "" || len(emoji) > maxReactionEmojiBytes || !utf8.ValidString(emoji) {
+		return false
+	}
+
+	const maxZWJComponents = 4
+	components := 0
+	expectBase := true
+	seenVS16 := false
+	seenSkinTone := false
+
+	for _, r := range emoji {
+		switch {
+		case isEmojiBaseRune(r):
+			if !expectBase {
+				return false
+			}
+			components++
+			if components > maxZWJComponents {
+				return false
+			}
+			expectBase = false
+			seenVS16 = false
+			seenSkinTone = false
+		case r == 0xFE0F:
+			if expectBase || seenVS16 {
+				return false
+			}
+			seenVS16 = true
+		case isEmojiSkinToneRune(r):
+			if expectBase || seenSkinTone {
+				return false
+			}
+			seenSkinTone = true
+		case r == 0x200D:
+			if expectBase {
+				return false
+			}
+			expectBase = true
+		default:
+			return false
+		}
+	}
+
+	return components > 0 && !expectBase
 }
 
 func IsValidReactionEmoji(emoji string) bool {
-	_, ok := allowedReactionEmojis[emoji]
-	return ok
-}
-
-var allowedMoodEmojis = map[string]struct{}{
-	"😊": {},
-	"🥰": {},
-	"😴": {},
-	"😢": {},
-	"😤": {},
-	"🤒": {},
-	"🥳": {},
-	"😌": {},
-	"🤯": {},
-	"🙃": {},
-	"😎": {},
-	"💭": {},
+	return isValidSingleEmoji(emoji)
 }
 
 func IsValidMoodEmoji(emoji string) bool {
-	_, ok := allowedMoodEmojis[emoji]
-	return ok
+	return isValidSingleEmoji(emoji)
 }
 
 const (

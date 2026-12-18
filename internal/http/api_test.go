@@ -36,23 +36,31 @@ import (
 
 // --- In-memory transactional DB implementing repository.DB ---
 
+type reactionNotificationKey struct {
+	MomentID  uuid.UUID
+	ReactorID uuid.UUID
+	Emoji     string
+}
+
 type memState struct {
-	users        map[uuid.UUID]sqlcgen.User
-	pairs        map[uuid.UUID]sqlcgen.Pair
-	pairRequests map[uuid.UUID]sqlcgen.PairRequest
-	moments      map[uuid.UUID]sqlcgen.Moment
-	reactions    map[uuid.UUID]sqlcgen.Reaction
-	moods        map[uuid.UUID]sqlcgen.Mood
+	users                 map[uuid.UUID]sqlcgen.User
+	pairs                 map[uuid.UUID]sqlcgen.Pair
+	pairRequests          map[uuid.UUID]sqlcgen.PairRequest
+	moments               map[uuid.UUID]sqlcgen.Moment
+	reactions             map[uuid.UUID]sqlcgen.Reaction
+	reactionNotifications map[reactionNotificationKey]struct{}
+	moods                 map[uuid.UUID]sqlcgen.Mood
 }
 
 func newMemState() *memState {
 	return &memState{
-		users:        make(map[uuid.UUID]sqlcgen.User),
-		pairs:        make(map[uuid.UUID]sqlcgen.Pair),
-		pairRequests: make(map[uuid.UUID]sqlcgen.PairRequest),
-		moments:      make(map[uuid.UUID]sqlcgen.Moment),
-		reactions:    make(map[uuid.UUID]sqlcgen.Reaction),
-		moods:        make(map[uuid.UUID]sqlcgen.Mood),
+		users:                 make(map[uuid.UUID]sqlcgen.User),
+		pairs:                 make(map[uuid.UUID]sqlcgen.Pair),
+		pairRequests:          make(map[uuid.UUID]sqlcgen.PairRequest),
+		moments:               make(map[uuid.UUID]sqlcgen.Moment),
+		reactions:             make(map[uuid.UUID]sqlcgen.Reaction),
+		reactionNotifications: make(map[reactionNotificationKey]struct{}),
+		moods:                 make(map[uuid.UUID]sqlcgen.Mood),
 	}
 }
 
@@ -72,6 +80,9 @@ func (s *memState) clone() *memState {
 	}
 	for k, v := range s.reactions {
 		c.reactions[k] = v
+	}
+	for k, v := range s.reactionNotifications {
+		c.reactionNotifications[k] = v
 	}
 	for k, v := range s.moods {
 		c.moods[k] = v
@@ -333,6 +344,12 @@ func (d *memDB) LockUsersByIDs(ctx context.Context, ids []uuid.UUID) ([]sqlcgen.
 	var res []sqlcgen.User
 	var err error
 	d.withRead(func(q *memQuerier) { res, err = q.LockUsersByIDs(ctx, ids) })
+	return res, err
+}
+func (d *memDB) MarkReactionNotified(ctx context.Context, arg sqlcgen.MarkReactionNotifiedParams) (int64, error) {
+	var res int64
+	var err error
+	d.withRead(func(q *memQuerier) { res, err = q.MarkReactionNotified(ctx, arg) })
 	return res, err
 }
 func (d *memDB) SetUserPaired(ctx context.Context, arg sqlcgen.SetUserPairedParams) error {
@@ -632,12 +649,21 @@ func (q *memQuerier) UpdatePairStartedOn(_ context.Context, arg sqlcgen.UpdatePa
 	return p, nil
 }
 
+func (q *memQuerier) deleteReactionNotificationsForMoment(momentID uuid.UUID) {
+	for k := range q.st.reactionNotifications {
+		if k.MomentID == momentID {
+			delete(q.st.reactionNotifications, k)
+		}
+	}
+}
+
 func (q *memQuerier) DeletePair(_ context.Context, id uuid.UUID) error {
 	delete(q.st.pairs, id)
 	for mid, m := range q.st.moments {
 		if m.PairID == id {
 			delete(q.st.moments, mid)
 			delete(q.st.reactions, mid)
+			q.deleteReactionNotificationsForMoment(mid)
 		}
 	}
 	return nil
@@ -832,9 +858,23 @@ func (q *memQuerier) DeleteMomentByPairAndSender(_ context.Context, arg sqlcgen.
 			out = append(out, sqlcgen.DeleteMomentByPairAndSenderRow{ImageKey: m.ImageKey, ThumbKey: m.ThumbKey})
 			delete(q.st.moments, id)
 			delete(q.st.reactions, id)
+			q.deleteReactionNotificationsForMoment(id)
 		}
 	}
 	return out, nil
+}
+
+func (q *memQuerier) MarkReactionNotified(_ context.Context, arg sqlcgen.MarkReactionNotifiedParams) (int64, error) {
+	key := reactionNotificationKey{
+		MomentID:  arg.MomentID,
+		ReactorID: arg.ReactorID,
+		Emoji:     arg.Emoji,
+	}
+	if _, exists := q.st.reactionNotifications[key]; exists {
+		return 0, nil
+	}
+	q.st.reactionNotifications[key] = struct{}{}
+	return 1, nil
 }
 
 func (q *memQuerier) UpsertReaction(_ context.Context, arg sqlcgen.UpsertReactionParams) (sqlcgen.Reaction, error) {
@@ -964,6 +1004,18 @@ func (p *spyPush) hasPush(userID uuid.UUID, eventType string) bool {
 		}
 	}
 	return false
+}
+
+func (p *spyPush) countPushes(userID uuid.UUID, eventType string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	count := 0
+	for _, m := range p.msgs {
+		if m.UserID == userID && m.Data["type"] == eventType {
+			count++
+		}
+	}
+	return count
 }
 
 // --- Test harness ---
@@ -1539,6 +1591,93 @@ func TestPrivacyPolicyEndpoints(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReactionNotificationDeduplicatedPerEmoji(t *testing.T) {
+	env := newTestEnv(t)
+	aliceTok, aliceCode, aliceID := env.register("Айгерим", "ios", "fcm-alice")
+	bobTok, _, _ := env.register("Ернар", "android", "fcm-bob")
+
+	rec := env.doJSON(http.MethodPost, "/v1/pair-requests", bobTok, map[string]any{"code": aliceCode})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create request failed: %d %s", rec.Code, rec.Body.String())
+	}
+	reqID := env.decodeMap(rec)["request"].(map[string]any)["id"].(string)
+
+	rec = env.doJSON(http.MethodPost, "/v1/pair-requests/"+reqID+"/accept", aliceTok, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accept failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Alice posts moment 1.
+	rec = env.doJSON(http.MethodPost, "/v1/moments", aliceTok, map[string]any{
+		"type":     "note",
+		"text":     "Привет!",
+		"bg_color": "#FF5E8A",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create moment 1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	moment1ID := env.decodeMap(rec)["moment"].(map[string]any)["id"].(string)
+
+	// 1. Bob reacts with 😮 -> sends 1st reaction push.
+	rec = env.doJSON(http.MethodPut, "/v1/moments/"+moment1ID+"/reaction", bobTok, map[string]any{"emoji": "😮"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("react 😮 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 1 {
+		t.Fatalf("expected 1 reaction push after first 😮, got %d", got)
+	}
+
+	// 2. Bob removes 😮 and sets 😮 again on the same moment -> must NOT send a 2nd push.
+	rec = env.doJSON(http.MethodDelete, "/v1/moments/"+moment1ID+"/reaction", bobTok, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete reaction failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = env.doJSON(http.MethodPut, "/v1/moments/"+moment1ID+"/reaction", bobTok, map[string]any{"emoji": "😮"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-react 😮 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 1 {
+		t.Fatalf("expected still 1 reaction push after toggling same emoji 😮, got %d", got)
+	}
+
+	// 3. Bob reacts with a different emoji ❤️ on moment 1 -> sends 2nd push.
+	rec = env.doJSON(http.MethodPut, "/v1/moments/"+moment1ID+"/reaction", bobTok, map[string]any{"emoji": "❤️"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("react ❤️ failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 2 {
+		t.Fatalf("expected 2 reaction pushes after new emoji ❤️, got %d", got)
+	}
+
+	// 4. Switching back to already-notified 😮 on moment 1 -> must NOT send a 3rd push.
+	rec = env.doJSON(http.MethodPut, "/v1/moments/"+moment1ID+"/reaction", bobTok, map[string]any{"emoji": "😮"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch back to 😮 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 2 {
+		t.Fatalf("expected still 2 reaction pushes when returning to 😮, got %d", got)
+	}
+
+	// 5. Alice posts a brand-new moment 2 -> reacting 😮 sends a fresh push!
+	rec = env.doJSON(http.MethodPost, "/v1/moments", aliceTok, map[string]any{
+		"type":     "note",
+		"text":     "Новый момент!",
+		"bg_color": "#7B61FF",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create moment 2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	moment2ID := env.decodeMap(rec)["moment"].(map[string]any)["id"].(string)
+
+	rec = env.doJSON(http.MethodPut, "/v1/moments/"+moment2ID+"/reaction", bobTok, map[string]any{"emoji": "😮"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("react 😮 on moment 2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 3 {
+		t.Fatalf("expected 3 reaction pushes for 😮 on new moment 2, got %d", got)
 	}
 }
 

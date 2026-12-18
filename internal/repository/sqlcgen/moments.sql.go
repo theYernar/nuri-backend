@@ -260,6 +260,26 @@ func (q *Queries) ListReactionsByPair(ctx context.Context, pairID uuid.UUID) ([]
 	return items, nil
 }
 
+const markReactionNotified = `-- name: MarkReactionNotified :execrows
+INSERT INTO reaction_notifications (moment_id, reactor_id, emoji)
+VALUES ($1, $2, $3)
+ON CONFLICT (moment_id, reactor_id, emoji) DO NOTHING
+`
+
+type MarkReactionNotifiedParams struct {
+	MomentID  uuid.UUID
+	ReactorID uuid.UUID
+	Emoji     string
+}
+
+func (q *Queries) MarkReactionNotified(ctx context.Context, arg MarkReactionNotifiedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markReactionNotified, arg.MomentID, arg.ReactorID, arg.Emoji)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertReaction = `-- name: UpsertReaction :one
 INSERT INTO reactions (moment_id, reactor_id, emoji)
 VALUES ($1, $2, $3)

@@ -288,6 +288,7 @@ func (s *MomentService) SetReaction(ctx context.Context, reactorID, momentID uui
 
 	var saved domain.Reaction
 	var momentSenderID uuid.UUID
+	var shouldNotify bool
 
 	err = s.db.InTx(ctx, func(q sqlcgen.Querier) error {
 		m, err := q.GetMomentByID(ctx, momentID)
@@ -312,6 +313,16 @@ func (s *MomentService) SetReaction(ctx context.Context, reactorID, momentID uui
 			return err
 		}
 		saved = repository.ToDomainReaction(rRow)
+
+		inserted, err := q.MarkReactionNotified(ctx, sqlcgen.MarkReactionNotifiedParams{
+			MomentID:  momentID,
+			ReactorID: reactorID,
+			Emoji:     emoji,
+		})
+		if err != nil {
+			return err
+		}
+		shouldNotify = inserted > 0
 		return nil
 	})
 	if err != nil {
@@ -324,19 +335,21 @@ func (s *MomentService) SetReaction(ctx context.Context, reactorID, momentID uui
 		"created_at": saved.CreatedAt.UTC(),
 	}))
 
-	if ownerRow, err := s.db.GetUserByID(ctx, momentSenderID); err == nil && ownerRow.PushToken.Valid {
-		s.pushQ.Enqueue(push.Message{
-			UserID:   ownerRow.ID,
-			Platform: repository.ToDomainPlatform(ownerRow.Platform),
-			Token:    ownerRow.PushToken.String,
-			Title:    reactorRow.Name,
-			Body:     fmt.Sprintf("%s отреагировал(а) %s на твой момент", reactorRow.Name, saved.Emoji),
-			Data: map[string]string{
-				"type":      realtime.EventReactionUpdated,
-				"moment_id": saved.MomentID.String(),
-				"emoji":     saved.Emoji,
-			},
-		})
+	if shouldNotify {
+		if ownerRow, err := s.db.GetUserByID(ctx, momentSenderID); err == nil && ownerRow.PushToken.Valid {
+			s.pushQ.Enqueue(push.Message{
+				UserID:   ownerRow.ID,
+				Platform: repository.ToDomainPlatform(ownerRow.Platform),
+				Token:    ownerRow.PushToken.String,
+				Title:    reactorRow.Name,
+				Body:     fmt.Sprintf("%s отреагировал(а) %s на твой момент", reactorRow.Name, saved.Emoji),
+				Data: map[string]string{
+					"type":      realtime.EventReactionUpdated,
+					"moment_id": saved.MomentID.String(),
+					"emoji":     saved.Emoji,
+				},
+			})
+		}
 	}
 
 	return &saved, nil

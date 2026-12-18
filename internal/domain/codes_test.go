@@ -116,10 +116,40 @@ func TestValidationHelpers(t *testing.T) {
 	if _, err := ValidateBGColor("red"); err == nil {
 		t.Fatal("non-hex color should fail")
 	}
-	if !IsValidReactionEmoji("❤️") || IsValidReactionEmoji("💩") {
-		t.Fatal("unexpected reaction emoji validation result")
+	validEmojis := []string{
+		"❤️", "🥰", "😍", "😘", "🫶", "💖", "❤️‍🔥", "💘", "💋", "🤗", "🥹", "🌹",
+		"😂", "🤣", "😊", "😁", "😆", "🥳", "🤩", "😎", "😜", "🤭", "😏", "😇",
+		"😮", "🤯", "😱", "😢", "😭", "🥺", "😳", "🫠", "🤔", "😴", "😤", "🫣",
+		"😌", "🙃", "🤒", "🥱", "🤧", "💭",
+		"🔥", "👍", "👏", "🙌", "👌", "🤝", "💪", "🙏", "✨", "💯", "🎉", "👑",
+		"💐", "🥂", "☕", "🍓", "🧸", "🦋", "🌙", "⭐", "🌈", "💌", "🎀", "💫",
 	}
-	if !IsValidMoodEmoji("🥰") || IsValidMoodEmoji("🚀") {
-		t.Fatal("unexpected mood emoji validation result")
+	for _, emoji := range validEmojis {
+		if !IsValidReactionEmoji(emoji) {
+			t.Fatalf("expected reaction emoji %q to be valid", emoji)
+		}
+		if !IsValidMoodEmoji(emoji) {
+			t.Fatalf("expected mood emoji %q to be valid", emoji)
+		}
+	}
+	invalidEmojis := []string{
+		"",
+		"   ",
+		"abc",
+		"❤️🔥",
+		"❤️ ",
+		"\uFE0F",
+		"\u200D❤️",
+		"❤️\u200D",
+		"🏽",
+		strings.Repeat("❤️", 6),
+	}
+	for _, raw := range invalidEmojis {
+		if IsValidReactionEmoji(raw) {
+			t.Fatalf("expected reaction input %q to be invalid", raw)
+		}
+		if IsValidMoodEmoji(raw) {
+			t.Fatalf("expected mood input %q to be invalid", raw)
+		}
 	}
 }
