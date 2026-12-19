@@ -57,19 +57,21 @@ func (p *FCMProvider) Send(ctx context.Context, msg Message) error {
 				Title: msg.Title,
 				Body:  msg.Body,
 			}
+			aps := &messaging.Aps{
+				Alert: &messaging.ApsAlert{
+					Title: msg.Title,
+					Body:  msg.Body,
+				},
+				Sound:          "default",
+				MutableContent: msg.WidgetSync,
+				ThreadID:       msg.Tag,
+			}
 			fcmMsg.APNS = &messaging.APNSConfig{
 				Headers: map[string]string{
 					"apns-priority": "10",
 				},
 				Payload: &messaging.APNSPayload{
-					Aps: &messaging.Aps{
-						Alert: &messaging.ApsAlert{
-							Title: msg.Title,
-							Body:  msg.Body,
-						},
-						Sound:          "default",
-						MutableContent: msg.WidgetSync,
-					},
+					Aps: aps,
 				},
 			}
 		}
@@ -91,9 +93,15 @@ func (p *FCMProvider) Send(ctx context.Context, msg Message) error {
 				Title: msg.Title,
 				Body:  msg.Body,
 			}
-			fcmMsg.Android = &messaging.AndroidConfig{
+			androidCfg := &messaging.AndroidConfig{
 				Priority: "high",
 			}
+			if msg.Tag != "" {
+				androidCfg.Notification = &messaging.AndroidNotification{
+					Tag: msg.Tag,
+				}
+			}
+			fcmMsg.Android = androidCfg
 		}
 	default:
 		fcmMsg.Notification = &messaging.Notification{

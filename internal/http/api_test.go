@@ -1018,6 +1018,18 @@ func (p *spyPush) countPushes(userID uuid.UUID, eventType string) int {
 	return count
 }
 
+func (p *spyPush) lastTag(userID uuid.UUID, eventType string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := len(p.msgs) - 1; i >= 0; i-- {
+		m := p.msgs[i]
+		if m.UserID == userID && m.Data["type"] == eventType {
+			return m.Tag
+		}
+	}
+	return ""
+}
+
 // --- Test harness ---
 
 type testEnv struct {
@@ -1628,6 +1640,9 @@ func TestReactionNotificationDeduplicatedPerEmoji(t *testing.T) {
 	}
 	if got := env.push.countPushes(aliceID, realtime.EventReactionUpdated); got != 1 {
 		t.Fatalf("expected 1 reaction push after first 😮, got %d", got)
+	}
+	if lastTag := env.push.lastTag(aliceID, realtime.EventReactionUpdated); lastTag != "reaction:"+moment1ID {
+		t.Fatalf("expected reaction push tag %q, got %q", "reaction:"+moment1ID, lastTag)
 	}
 
 	// 2. Bob removes 😮 and sets 😮 again on the same moment -> must NOT send a 2nd push.

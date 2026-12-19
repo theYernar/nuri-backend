@@ -22,6 +22,7 @@ type Message struct {
 	Body       string
 	Data       map[string]string
 	WidgetSync bool
+	Tag        string
 }
 
 type Provider interface {

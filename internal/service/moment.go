@@ -343,6 +343,7 @@ func (s *MomentService) SetReaction(ctx context.Context, reactorID, momentID uui
 				Token:    ownerRow.PushToken.String,
 				Title:    reactorRow.Name,
 				Body:     fmt.Sprintf("%s отреагировал(а) %s на твой момент", reactorRow.Name, saved.Emoji),
+				Tag:      "reaction:" + saved.MomentID.String(),
 				Data: map[string]string{
 					"type":      realtime.EventReactionUpdated,
 					"moment_id": saved.MomentID.String(),
